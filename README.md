@@ -2,7 +2,7 @@
 
 ML Empowerment Build Challenge 4.0 entry: a browser-based prototype that checks whether train and test data are truly independent.
 
-**Public demo:** https://shirai0765.github.io/data-leakage-guard/
+**Public demo:** https://raw.githack.com/shirai0765/data-leakage-guard/gh-pages/index.html
 
 ## What it does
 
@@ -68,7 +68,7 @@ app.js                      CSV parsing, sample data, leakage analysis, renderin
 assets/                     icons and web app manifest
 docs/submission.md          copy-paste draft for the Devpost submission
 tests/test_analysis.py      scenario-level regression tests
-.github/workflows/          CI and GitHub Pages deployment
+.github/workflows/          CI test automation
 ```
 
 ## Limitations
