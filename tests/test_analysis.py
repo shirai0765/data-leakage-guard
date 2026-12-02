@@ -217,6 +217,21 @@ JSON.stringify({score: analysis.score, trainMin: analysis.time.trainMin, availab
         result = self.custom(train, train)
         self.assertLess(result["maxAssociation"], 0.5)
 
+    def test_partial_feature_schema_is_not_called_full_feature_overlap(self):
+        result = self.custom(
+            "feature_a,feature_b,target\n10,1,0\n20,2,1\n",
+            "feature_a,target\n10,0\n20,1\n",
+            {"entity": "", "time": "", "target": "target"},
+        )
+        self.assertEqual(result["featureRows"], 0)
+
+    def test_blank_feature_rows_are_not_feature_overlap_evidence(self):
+        result = self.custom(
+            "customer_id,event_time,feature,target\nT1,2023-01-01,,0\n",
+            "customer_id,event_time,feature,target\nX1,2023-01-02,,1\n",
+        )
+        self.assertEqual(result["featureRows"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

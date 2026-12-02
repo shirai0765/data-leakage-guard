@@ -491,8 +491,17 @@
 
     const schemasMatch = missingInTest.length === 0 && missingInTrain.length === 0;
     const exactColumns = schemasMatch ? commonColumns : [];
-    const featureColumns = commonColumns.filter((c) => ![roles.target, roles.entity, roles.time].includes(c));
+    const nonRoleColumns = (dataset) => dataset.headers.filter((c) => ![roles.target, roles.entity, roles.time].includes(c));
+    const trainFeatureNames = nonRoleColumns(trainData);
+    const testFeatureNames = nonRoleColumns(testData);
+    const featureSchemasMatch = trainFeatureNames.length > 0 && trainFeatureNames.length === testFeatureNames.length && trainFeatureNames.every((c) => testFeatureNames.includes(c));
+    const featureColumns = featureSchemasMatch ? trainFeatureNames : [];
     const similarityColumns = commonColumns.filter((c) => ![roles.target, roles.entity, roles.time].includes(c));
+    const comparableFeatureKey = (dataset, row) => {
+      if (!featureColumns.length) return "";
+      const hasEvidence = featureColumns.some((column) => exactText(cell(dataset, row, column)).trim() !== "");
+      return hasEvidence ? rowKey(dataset, row, featureColumns, exactText) : "";
+    };
 
     const trainExact = new Map();
     const testExact = new Map();
@@ -501,15 +510,15 @@
 
     trainData.rows.forEach((row) => {
       const exact = exactColumns.length ? rowKey(trainData, row, exactColumns, exactText) : "";
-      const feature = featureColumns.length ? rowKey(trainData, row, featureColumns, exactText) : "";
+      const feature = comparableFeatureKey(trainData, row);
       trainExact.set(exact, (trainExact.get(exact) || 0) + 1);
-      trainFeature.set(feature, (trainFeature.get(feature) || 0) + 1);
+      if (feature) trainFeature.set(feature, (trainFeature.get(feature) || 0) + 1);
     });
     testData.rows.forEach((row) => {
       const exact = exactColumns.length ? rowKey(testData, row, exactColumns, exactText) : "";
-      const feature = featureColumns.length ? rowKey(testData, row, featureColumns, exactText) : "";
+      const feature = comparableFeatureKey(testData, row);
       testExact.set(exact, (testExact.get(exact) || 0) + 1);
-      testFeature.set(feature, (testFeature.get(feature) || 0) + 1);
+      if (feature) testFeature.set(feature, (testFeature.get(feature) || 0) + 1);
     });
 
     let exactRows = 0;
