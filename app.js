@@ -181,9 +181,13 @@
     const text = String(value).trim();
     const numeric = normalizeNumber(text);
     if (numeric !== null && /^-?\d+(\.\d+)?$/.test(text)) {
+      const magnitude = Math.abs(numeric);
+      if (/^\d{4}$/.test(text) && numeric >= 1900 && numeric <= 2100) return Date.UTC(numeric, 0, 1);
       if (numeric > 20000 && numeric < 80000) return Date.UTC(1899, 11, 30) + numeric * 86400000;
-      if (numeric > 1e11) return numeric;
-      if (numeric > 1e9) return numeric * 1000;
+      if (magnitude >= 1e17) return numeric / 1e6;
+      if (magnitude >= 1e14) return numeric / 1e3;
+      if (magnitude >= 1e11) return numeric;
+      if (magnitude >= 1e9) return numeric * 1000;
       return null;
     }
     const direct = Date.parse(text);
@@ -390,15 +394,17 @@
     if (!roles.target) return [];
     const targetValues = collectValues(trainData, roles.target);
     const targetType = inferType(targetValues);
+    const numericTargetValues = targetType === "datetime" ? targetValues.map(parseTime) : targetValues;
+    const continuousTarget = targetType === "numeric" || targetType === "datetime";
     const results = [];
     for (const column of commonColumns) {
       if ([roles.target, roles.entity, roles.time].includes(column)) continue;
       const featureValues = collectValues(trainData, column);
       const featureType = inferType(featureValues);
       let value = 0;
-      if (featureType === "numeric" && targetType === "numeric") value = pearson(featureValues, targetValues);
-      else if (featureType === "numeric" && targetType !== "numeric") value = correlationRatio(targetValues, featureValues);
-      else if (featureType !== "numeric" && targetType === "numeric") value = correlationRatio(featureValues, targetValues);
+      if (featureType === "numeric" && continuousTarget) value = pearson(featureValues, numericTargetValues);
+      else if (featureType === "numeric" && !continuousTarget) value = correlationRatio(targetValues, featureValues);
+      else if (featureType !== "numeric" && continuousTarget) value = correlationRatio(featureValues, numericTargetValues);
       else value = cramersV(featureValues, targetValues);
       if (Number.isFinite(value) && value > 0.15) {
         results.push({ column, value: Math.min(1, value), type: featureType });
@@ -485,7 +491,7 @@
 
     const schemasMatch = missingInTest.length === 0 && missingInTrain.length === 0;
     const exactColumns = schemasMatch ? commonColumns : [];
-    const featureColumns = schemasMatch ? commonColumns.filter((c) => c !== roles.target) : [];
+    const featureColumns = commonColumns.filter((c) => ![roles.target, roles.entity, roles.time].includes(c));
     const similarityColumns = commonColumns.filter((c) => ![roles.target, roles.entity, roles.time].includes(c));
 
     const trainExact = new Map();
@@ -648,7 +654,8 @@
 
   function fmtDate(ms) {
     if (!Number.isFinite(ms)) return "n/a";
-    return new Date(ms).toISOString().slice(0, 10);
+    const date = new Date(ms);
+    return Number.isNaN(date.getTime()) ? "n/a" : date.toISOString().slice(0, 10);
   }
 
   function setStatus(message = "") {

@@ -41,6 +41,7 @@ JSON.stringify({
   level: analysis.level,
   verdictTitle: analysis.verdictTitle,
   exactRows: analysis.exact.rows,
+  featureRows: analysis.feature.rows,
   nearRows: analysis.near.rows,
   sharedEntities: analysis.entity.sharedCount,
   orderedEntities: analysis.time.orderedEntities,
@@ -182,6 +183,39 @@ JSON.stringify({score: analysis.score, trainMin: analysis.time.trainMin, availab
         result = json.loads(self.context.eval(script))
         self.assertTrue(result["available"])
         self.assertTrue(result["trainMin"])
+
+    def test_feature_overlap_is_found_when_test_csv_has_no_target(self):
+        result = self.custom(
+            "feature,target\n10,0\n20,1\n",
+            "feature\n10\n20\n",
+            {"entity": "", "time": "", "target": "target"},
+        )
+        self.assertEqual(result["featureRows"], 2)
+
+    def test_nanosecond_timestamps_keep_time_order(self):
+        result = self.custom(
+            "customer_id,event_time,feature,target\nU1,1672531200000000000,10,0\n",
+            "customer_id,event_time,feature,target\nU1,1675209600000000000,11,0\n",
+        )
+        self.assertTrue(result["strictlyOrdered"])
+        self.assertEqual(result["orderedEntities"], 1)
+
+    def test_year_only_timestamps_keep_time_order(self):
+        result = self.custom(
+            "customer_id,event_time,feature,target\nU1,2023,10,0\n",
+            "customer_id,event_time,feature,target\nU1,2024,11,0\n",
+        )
+        self.assertTrue(result["strictlyOrdered"])
+        self.assertEqual(result["orderedEntities"], 1)
+
+    def test_unique_date_target_does_not_create_false_perfect_association(self):
+        rows = []
+        for i in range(12):
+            feature = 100 if i % 2 else 1
+            rows.append(f"U{i},2023-01-{i + 1:02d},{feature},2023-01-{i + 1:02d}")
+        train = "customer_id,event_time,feature,target\n" + "\n".join(rows) + "\n"
+        result = self.custom(train, train)
+        self.assertLess(result["maxAssociation"], 0.5)
 
 
 if __name__ == "__main__":
