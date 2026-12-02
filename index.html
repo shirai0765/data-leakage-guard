@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Data Leakage Guard — train/test independence checker</title>
+  <meta name="description" content="A browser-based ML demo that distinguishes legitimate repeated observations from train/test data contamination.">
+  <meta name="theme-color" content="#07111f">
+  <link rel="manifest" href="assets/manifest.webmanifest" crossorigin="use-credentials">
+  <link rel="icon" href="assets/icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="assets/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar" aria-label="Site header">
+    <a class="brand" href="#top" aria-label="Data Leakage Guard home">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 32 32" role="img"><path d="M16 3 27 7v8c0 7-4.4 11.7-11 14C9.4 26.7 5 22 5 15V7l11-4Z" fill="currentColor" opacity=".94"/><path d="m10.2 15.7 4 4 8-8.5" fill="none" stroke="#07111f" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </span>
+      <span>Data Leakage Guard</span>
+    </a>
+    <nav class="navlinks" aria-label="Page sections">
+      <a href="#analyzer">Analyzer</a>
+      <a href="#methodology">Method</a>
+      <a href="#learn">Learn</a>
+      <a href="https://github.com/shirai0765/data-leakage-guard" target="_blank" rel="noreferrer">GitHub</a>
+    </nav>
+  </header>
+
+  <main id="top">
+    <section class="hero section-shell">
+      <div class="hero-copy">
+        <p class="eyebrow">ML Empowerment Build Challenge 4.0 prototype</p>
+        <h1>Know whether your test set is really independent.</h1>
+        <p class="hero-lede">Upload train and test CSV files. Data Leakage Guard looks for copied rows, near-duplicates, repeated entities, impossible timelines, and target-proxy columns — then explains what is contamination and what may be legitimate repetition.</p>
+        <div class="hero-actions">
+          <a class="button primary" href="#analyzer">Run the demo</a>
+          <a class="button ghost" href="#methodology">How it judges</a>
+        </div>
+      </div>
+      <div class="hero-panel" aria-label="Example analysis preview">
+        <div class="scanline"></div>
+        <div class="mini-window">
+          <div class="window-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+          <div class="mini-score">
+            <span class="score-ring" aria-hidden="true"></span>
+            <div><strong id="heroScore">38</strong><small>integrity score</small></div>
+          </div>
+          <div class="mini-bars" aria-hidden="true">
+            <span style="--w:78%"></span>
+            <span style="--w:54%"></span>
+            <span style="--w:31%"></span>
+          </div>
+          <ul class="mini-findings">
+            <li><b id="miniExact">7</b> copied rows</li>
+            <li><b id="miniEntities">7</b> repeated customers</li>
+            <li><b id="miniTimeline">0</b> timeline violations</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="section-shell intro-strip" aria-label="Core distinction">
+      <article>
+        <span class="strip-icon safe" aria-hidden="true">✓</span>
+        <div><h2>Legitimate repetition</h2><p>A customer can naturally appear again after a time cutoff. That is not automatically leakage.</p></div>
+      </article>
+      <article>
+        <span class="strip-icon danger" aria-hidden="true">!</span>
+        <div><h2>Data contamination</h2><p>The same measurement, a near-copy, or an overlapping entity timeline can make evaluation look better than reality.</p></div>
+      </article>
+    </section>
+
+    <section id="analyzer" class="section-shell analyzer-section">
+      <div class="section-heading">
+        <p class="eyebrow">Interactive demo</p>
+        <h2>Check a train/test split</h2>
+        <p>Everything runs locally in the browser. No dataset is uploaded to a server.</p>
+      </div>
+
+      <div class="scenario-row" role="group" aria-label="Sample scenarios">
+        <span>Try a sample:</span>
+        <button class="scenario-button active" data-scenario="copy">Copied rows</button>
+        <button class="scenario-button" data-scenario="entity">Entity overlap</button>
+        <button class="scenario-button" data-scenario="ordered">Legitimate repetition</button>
+        <button class="scenario-button" data-scenario="temporal">Timeline violation</button>
+        <button class="scenario-button" data-scenario="clean">Mostly clean</button>
+      </div>
+
+      <div class="upload-grid">
+        <label class="upload-card" for="trainFile">
+          <span class="upload-badge train">TRAIN</span>
+          <strong id="trainName">sample-train.csv</strong>
+          <span id="trainStats">24 rows · 8 columns</span>
+          <input id="trainFile" type="file" accept=".csv,text/csv">
+          <em>Choose train CSV</em>
+        </label>
+        <label class="upload-card" for="testFile">
+          <span class="upload-badge test">TEST</span>
+          <strong id="testName">sample-test.csv</strong>
+          <span id="testStats">16 rows · 8 columns</span>
+          <input id="testFile" type="file" accept=".csv,text/csv">
+          <em>Choose test CSV</em>
+        </label>
+      </div>
+
+      <form class="mapping-card" id="mappingForm">
+        <div class="mapping-title">
+          <h3>Column roles</h3>
+          <p>Auto-detected when possible. Changing a role updates the evidence.</p>
+        </div>
+        <label>Entity / group column
+          <select id="entitySelect" aria-label="Entity or group column"></select>
+        </label>
+        <label>Timestamp column
+          <select id="timeSelect" aria-label="Timestamp column"></select>
+        </label>
+        <label>Target column
+          <select id="targetSelect" aria-label="Target column"></select>
+        </label>
+        <button class="button primary analyze-button" type="submit">
+          <span>Analyze split integrity</span>
+        </button>
+      </form>
+
+      <div id="statusMessage" class="status-message" role="status" aria-live="polite"></div>
+
+      <section id="results" class="results" aria-label="Analysis results">
+        <div class="verdict-card">
+          <div class="gauge-wrap">
+            <div id="gauge" class="gauge" role="img" aria-label="Split integrity score"><span id="scoreValue">0</span></div>
+            <div class="gauge-caption">integrity score<br><small>100 means no detected leakage</small></div>
+          </div>
+          <div class="verdict-copy">
+            <p class="eyebrow" id="riskLabel">High contamination risk</p>
+            <h3 id="verdictTitle">The test set is not independent enough to trust.</h3>
+            <p id="verdictSummary">Copied or near-copied observations appear across the split.</p>
+            <div id="verdictChips" class="chip-row"></div>
+          </div>
+        </div>
+
+        <div class="metric-grid" id="metricGrid"></div>
+
+        <div class="evidence-layout">
+          <article class="panel large-panel">
+            <div class="panel-heading">
+              <h3>Suspicious row pairs</h3>
+              <p>Closest train/test pairs after removing the target and role columns from similarity.</p>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Train row</th><th>Test row</th><th>Similarity</th><th>Evidence</th></tr></thead>
+                <tbody id="pairTable"></tbody>
+              </table>
+            </div>
+          </article>
+
+          <article class="panel">
+            <div class="panel-heading">
+              <h3>Timeline check</h3>
+              <p>Whether repeated entities are separated in a defensible order.</p>
+            </div>
+            <div id="timelineVisual" class="timeline-visual"></div>
+            <div id="timelineCopy" class="timeline-copy"></div>
+          </article>
+        </div>
+
+        <div class="evidence-layout bottom-grid">
+          <article class="panel">
+            <div class="panel-heading">
+              <h3>Evidence and interpretation</h3>
+              <p>Why the score moved, in plain language.</p>
+            </div>
+            <div id="evidenceList" class="evidence-list"></div>
+          </article>
+          <article class="panel">
+            <div class="panel-heading">
+              <h3>Recommended next actions</h3>
+              <p>Concrete fixes before trusting the evaluation.</p>
+            </div>
+            <ol id="recommendations" class="recommendations"></ol>
+          </article>
+        </div>
+      </section>
+    </section>
+
+    <section id="methodology" class="section-shell methodology">
+      <div class="section-heading">
+        <p class="eyebrow">Methodology</p>
+        <h2>Evidence first, verdict second</h2>
+        <p>The guard does not treat every repeated value as leakage. It separates independent evidence types, then penalizes the ones that break evaluation independence.</p>
+      </div>
+      <div class="method-grid">
+        <article><span>01</span><h3>Copied measurements</h3><p>Exact row overlap and all-feature collisions are strong contamination signals because the model can memorize evaluation answers.</p></article>
+        <article><span>02</span><h3>Near-duplicates</h3><p>Rows are compared across train/test after normalizing numbers, dates, missing values, and categorical text. High similarity pairs are shown as inspectable evidence.</p></article>
+        <article><span>03</span><h3>Entity timelines</h3><p>A repeated customer is not automatically wrong. The tool checks whether observations are ordered by a cutoff or interleaved across the split.</p></article>
+        <article><span>04</span><h3>Target proxies</h3><p>Columns with unusually strong target association are flagged for review because they may encode the outcome rather than a pre-decision signal.</p></article>
+      </div>
+    </section>
+
+    <section id="learn" class="section-shell learn-section">
+      <div class="learn-card">
+        <p class="eyebrow">Why it matters</p>
+        <h2>Leakage makes validation scores optimistic.</h2>
+        <p>A model can look accurate simply because answers from the evaluation set were visible during training. This demo makes that hidden problem visible to students and practitioners: it shows the evidence, explains the split policy, and gives a concrete remediation path.</p>
+        <dl class="learn-list">
+          <div><dt>Good split</dt><dd>New measurements after a cutoff, or new entities the model has never seen.</dd></div>
+          <div><dt>Risky split</dt><dd>Same user on both sides without a time or group rule.</dd></div>
+          <div><dt>Contaminated split</dt><dd>Copied or nearly copied measurements across train and test.</dd></div>
+        </dl>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <p>Built as an open-source educational prototype. CSV analysis runs client-side.</p>
+    <a href="https://app.devin.ai/sessions/a2583b3cf9c04376a486fb23be3b923b" target="_blank" rel="noreferrer">Request changes</a>
+  </footer>
+
+  <script src="app.js" defer></script>
+</body>
+</html>
