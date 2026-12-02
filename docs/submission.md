@@ -10,7 +10,7 @@ An explainable browser tool that tells legitimate repeated observations apart fr
 
 ## Demo and code
 
-- Public demo: https://raw.githack.com/shirai0765/data-leakage-guard/gh-pages/index.html
+- Public demo: https://htmlpreview.github.io/?https://github.com/shirai0765/data-leakage-guard/blob/gh-pages/index.html
 - Source code: https://github.com/shirai0765/data-leakage-guard
 
 ## Short description
@@ -42,7 +42,7 @@ Five sample scenarios are built in: copied rows, entity overlap, legitimate repe
 
 The prototype is a dependency-free static web app built with HTML, CSS, and vanilla JavaScript. CSV parsing, normalization, row-similarity comparison, entity grouping, timestamp analysis, target-association screening, scoring, and report rendering all run client-side.
 
-The analyzer is covered by scenario-level regression tests executed through QuickJS. GitHub Actions runs the tests. The public demo is served from the repository mirror on raw.githack, so no server or account setup is required.
+The analyzer is covered by scenario-level regression tests executed through QuickJS. GitHub Actions runs the tests. The public demo is rendered from the public repository through htmlpreview.github.io, so no server or account setup is required.
 
 ## Technical implementation highlights
 

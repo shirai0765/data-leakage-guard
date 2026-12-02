@@ -2,7 +2,7 @@
 
 ML Empowerment Build Challenge 4.0 entry: a browser-based prototype that checks whether train and test data are truly independent.
 
-**Public demo:** https://raw.githack.com/shirai0765/data-leakage-guard/gh-pages/index.html
+**Public demo:** https://htmlpreview.github.io/?https://github.com/shirai0765/data-leakage-guard/blob/gh-pages/index.html
 
 ## What it does
 
