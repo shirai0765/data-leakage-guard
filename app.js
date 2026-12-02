@@ -179,13 +179,25 @@
   function parseTime(value) {
     if (value === null || value === undefined || String(value).trim() === "") return null;
     const text = String(value).trim();
-    const direct = Date.parse(text);
-    if (Number.isFinite(direct)) return direct;
     const numeric = normalizeNumber(text);
-    if (numeric !== null && numeric > 20000 && numeric < 80000) {
-      return Date.UTC(1899, 11, 30) + numeric * 86400000;
+    if (numeric !== null && /^-?\d+(\.\d+)?$/.test(text)) {
+      if (numeric > 20000 && numeric < 80000) return Date.UTC(1899, 11, 30) + numeric * 86400000;
+      if (numeric > 1e11) return numeric;
+      if (numeric > 1e9) return numeric * 1000;
+      return null;
     }
-    return null;
+    const direct = Date.parse(text);
+    return Number.isFinite(direct) ? direct : null;
+  }
+
+  function minMax(values) {
+    let min = Infinity;
+    let max = -Infinity;
+    for (const value of values) {
+      if (value < min) min = value;
+      if (value > max) max = value;
+    }
+    return { min, max };
   }
 
   function columnIndex(dataset, column) {
@@ -222,12 +234,16 @@
     };
   }
 
-  function uniqueKey(values) {
-    return values.map((v) => normalizeText(v)).join("\u241f");
+  function exactText(value) {
+    return String(value ?? "");
   }
 
-  function rowKey(dataset, row, columns) {
-    return uniqueKey(columns.map((column) => cell(dataset, row, column)));
+  function uniqueKey(values, normalizer = normalizeText) {
+    return values.map((v) => normalizer(v)).join("\u241f");
+  }
+
+  function rowKey(dataset, row, columns, normalizer = normalizeText) {
+    return uniqueKey(columns.map((column) => cell(dataset, row, column)), normalizer);
   }
 
   function sampleRows(rows, max) {
@@ -242,8 +258,7 @@
   function getNumericStats(trainValues, testValues) {
     const nums = [...trainValues, ...testValues].map(normalizeNumber).filter((v) => v !== null);
     if (!nums.length) return { min: 0, max: 1, range: 1 };
-    const min = Math.min(...nums);
-    const max = Math.max(...nums);
+    const { min, max } = minMax(nums);
     return { min, max, range: Math.max(max - min, 1e-9) };
   }
 
@@ -292,7 +307,7 @@
     }
 
     const similarity = weight ? total / weight : 0;
-    const sameEntity = roles.entity && normalizeText(cell(trainData, trainRow, roles.entity)) === normalizeText(cell(testData, testRow, roles.entity));
+    const sameEntity = roles.entity && exactText(cell(trainData, trainRow, roles.entity)) === exactText(cell(testData, testRow, roles.entity));
     return {
       similarity,
       compared,
@@ -382,7 +397,7 @@
       const featureType = inferType(featureValues);
       let value = 0;
       if (featureType === "numeric" && targetType === "numeric") value = pearson(featureValues, targetValues);
-      else if (featureType === "numeric" && targetType !== "numeric") value = correlationRatio(featureValues, targetValues.map((v) => targetType === "numeric" ? v : normalizeText(v) === "1" || ["yes", "true"].includes(normalizeText(v)) ? "1" : "0"));
+      else if (featureType === "numeric" && targetType !== "numeric") value = correlationRatio(targetValues, featureValues);
       else if (featureType !== "numeric" && targetType === "numeric") value = correlationRatio(featureValues, targetValues);
       else value = cramersV(featureValues, targetValues);
       if (Number.isFinite(value) && value > 0.15) {
@@ -397,16 +412,19 @@
     const trainTimes = trainData.rows.map((row) => parseTime(cell(trainData, row, roles.time))).filter((v) => v !== null);
     const testTimes = testData.rows.map((row) => parseTime(cell(testData, row, roles.time))).filter((v) => v !== null);
     if (!trainTimes.length || !testTimes.length) return { available: false };
+    const trainBounds = minMax(trainTimes);
+    const testBounds = minMax(testTimes);
     const summary = {
       available: true,
-      trainMin: Math.min(...trainTimes),
-      trainMax: Math.max(...trainTimes),
-      testMin: Math.min(...testTimes),
-      testMax: Math.max(...testTimes),
+      trainMin: trainBounds.min,
+      trainMax: trainBounds.max,
+      testMin: testBounds.min,
+      testMax: testBounds.max,
       sharedEntities: [],
       orderedEntities: 0,
       reverseEntities: 0,
-      interleavedEntities: 0
+      interleavedEntities: 0,
+      unknownEntities: 0
     };
     summary.globalOverlap = Math.min(summary.trainMax, summary.testMax) - Math.max(summary.trainMin, summary.testMin);
     summary.strictlyOrdered = summary.trainMax < summary.testMin;
@@ -417,29 +435,42 @@
       const testByEntity = new Map();
       const add = (map, dataset) => {
         dataset.rows.forEach((row) => {
-          const key = normalizeText(cell(dataset, row, roles.entity));
+          const key = exactText(cell(dataset, row, roles.entity));
+          if (!key.trim()) return;
+          if (!map.has(key)) map.set(key, { times: [], missingRows: 0, totalRows: 0 });
+          const entry = map.get(key);
           const time = parseTime(cell(dataset, row, roles.time));
-          if (!key || time === null) return;
-          if (!map.has(key)) map.set(key, []);
-          map.get(key).push(time);
+          entry.totalRows += 1;
+          if (time === null) entry.missingRows += 1;
+          else entry.times.push(time);
         });
       };
       add(trainByEntity, trainData);
       add(testByEntity, testData);
-      for (const [entity, trainList] of trainByEntity) {
+      for (const [entity, trainEntry] of trainByEntity) {
         if (!testByEntity.has(entity)) continue;
-        const testList = testByEntity.get(entity);
-        const trainMin = Math.min(...trainList);
-        const trainMax = Math.max(...trainList);
-        const testMin = Math.min(...testList);
-        const testMax = Math.max(...testList);
-        let kind = "ordered";
-        if (testMax < trainMin) kind = "reverse";
-        else if (!(trainMax < testMin)) kind = "interleaved";
+        const testEntry = testByEntity.get(entity);
+        let kind = "unknown";
+        let trainMin = null;
+        let trainMax = null;
+        let testMin = null;
+        let testMax = null;
+        if (trainEntry.times.length && testEntry.times.length && !trainEntry.missingRows && !testEntry.missingRows) {
+          const trainBounds = minMax(trainEntry.times);
+          const testBounds = minMax(testEntry.times);
+          trainMin = trainBounds.min;
+          trainMax = trainBounds.max;
+          testMin = testBounds.min;
+          testMax = testBounds.max;
+          kind = "ordered";
+          if (testMax < trainMin) kind = "reverse";
+          else if (!(trainMax < testMin)) kind = "interleaved";
+        }
         summary.sharedEntities.push({ entity, trainMin, trainMax, testMin, testMax, kind });
         if (kind === "ordered") summary.orderedEntities += 1;
         if (kind === "reverse") summary.reverseEntities += 1;
         if (kind === "interleaved") summary.interleavedEntities += 1;
+        if (kind === "unknown") summary.unknownEntities += 1;
       }
     }
     return summary;
@@ -452,8 +483,9 @@
     const trainSample = sampleRows(trainData.rows, 500);
     const testSample = sampleRows(testData.rows, 500);
 
-    const exactColumns = commonColumns;
-    const featureColumns = commonColumns.filter((c) => c !== roles.target);
+    const schemasMatch = missingInTest.length === 0 && missingInTrain.length === 0;
+    const exactColumns = schemasMatch ? commonColumns : [];
+    const featureColumns = schemasMatch ? commonColumns.filter((c) => c !== roles.target) : [];
     const similarityColumns = commonColumns.filter((c) => ![roles.target, roles.entity, roles.time].includes(c));
 
     const trainExact = new Map();
@@ -462,32 +494,36 @@
     const testFeature = new Map();
 
     trainData.rows.forEach((row) => {
-      const exact = rowKey(trainData, row, exactColumns);
-      const feature = rowKey(trainData, row, featureColumns);
+      const exact = exactColumns.length ? rowKey(trainData, row, exactColumns, exactText) : "";
+      const feature = featureColumns.length ? rowKey(trainData, row, featureColumns, exactText) : "";
       trainExact.set(exact, (trainExact.get(exact) || 0) + 1);
       trainFeature.set(feature, (trainFeature.get(feature) || 0) + 1);
     });
     testData.rows.forEach((row) => {
-      const exact = rowKey(testData, row, exactColumns);
-      const feature = rowKey(testData, row, featureColumns);
+      const exact = exactColumns.length ? rowKey(testData, row, exactColumns, exactText) : "";
+      const feature = featureColumns.length ? rowKey(testData, row, featureColumns, exactText) : "";
       testExact.set(exact, (testExact.get(exact) || 0) + 1);
       testFeature.set(feature, (testFeature.get(feature) || 0) + 1);
     });
 
     let exactRows = 0;
     let exactUnique = 0;
-    for (const [key, count] of testExact) {
-      if (trainExact.has(key)) {
-        exactRows += count;
-        exactUnique += 1;
+    if (exactColumns.length) {
+      for (const [key, count] of testExact) {
+        if (trainExact.has(key)) {
+          exactRows += count;
+          exactUnique += 1;
+        }
       }
     }
     let featureRows = 0;
     let featureUnique = 0;
-    for (const [key, count] of testFeature) {
-      if (trainFeature.has(key)) {
-        featureRows += count;
-        featureUnique += 1;
+    if (featureColumns.length) {
+      for (const [key, count] of testFeature) {
+        if (trainFeature.has(key)) {
+          featureRows += count;
+          featureUnique += 1;
+        }
       }
     }
 
@@ -519,13 +555,13 @@
 
     const entity = { available: Boolean(roles.entity), sharedCount: 0, testRowsWithSharedEntity: 0, trainUnique: 0, testUnique: 0 };
     if (roles.entity) {
-      const trainEntities = new Set(trainData.rows.map((row) => normalizeText(cell(trainData, row, roles.entity))).filter(Boolean));
-      const testEntities = new Set(testData.rows.map((row) => normalizeText(cell(testData, row, roles.entity))).filter(Boolean));
+      const trainEntities = new Set(trainData.rows.map((row) => exactText(cell(trainData, row, roles.entity))).filter((value) => value.trim()));
+      const testEntities = new Set(testData.rows.map((row) => exactText(cell(testData, row, roles.entity))).filter((value) => value.trim()));
       const shared = [...testEntities].filter((x) => trainEntities.has(x));
       entity.sharedCount = shared.length;
       entity.trainUnique = trainEntities.size;
       entity.testUnique = testEntities.size;
-      entity.testRowsWithSharedEntity = testData.rows.filter((row) => trainEntities.has(normalizeText(cell(testData, row, roles.entity)))).length;
+      entity.testRowsWithSharedEntity = testData.rows.filter((row) => trainEntities.has(exactText(cell(testData, row, roles.entity)))).length;
     }
 
     const time = temporalSummary(trainData, testData, roles);
@@ -539,6 +575,7 @@
     const interleavedRatio = time.sharedEntities?.length ? time.interleavedEntities / time.sharedEntities.length : 0;
     const orderedRatio = time.sharedEntities?.length ? time.orderedEntities / time.sharedEntities.length : 0;
     const reverseRatio = time.sharedEntities?.length ? time.reverseEntities / time.sharedEntities.length : 0;
+    const unknownEntityRatio = time.sharedEntities?.length ? time.unknownEntities / time.sharedEntities.length : 0;
 
     const exactPenalty = Math.min(38, exactRatio * 180);
     const extraFeatureRatio = Math.max(0, featureRatio - exactRatio);
@@ -547,13 +584,14 @@
     let entityPenalty = 0;
     if (entity.available) {
       if (!time.available) entityPenalty = Math.min(22, entityRowRatio * 22);
-      else entityPenalty = Math.min(24, interleavedRatio * entityRowRatio * 32 + reverseRatio * entityRowRatio * 30 + Math.max(0, entityRowRatio - 0.5) * 5);
+      else entityPenalty = Math.min(24, interleavedRatio * entityRowRatio * 32 + reverseRatio * entityRowRatio * 30 + unknownEntityRatio * entityRowRatio * 26 + Math.max(0, entityRowRatio - 0.5) * 5);
     }
     let timePenalty = 0;
     if (time.available) {
       if (time.reverseOrdered) timePenalty += 18;
       else if (!time.strictlyOrdered && time.globalOverlap > 0) timePenalty += Math.min(10, (time.globalOverlap / Math.max(1, time.trainMax - time.trainMin)) * 20);
       if (reverseRatio > 0) timePenalty += reverseRatio * 12;
+      if (unknownEntityRatio > 0) timePenalty += unknownEntityRatio * 10;
     }
     const maxAssociation = targetProxy[0]?.value || 0;
     const targetPenalty = maxAssociation >= 0.97 ? 18 : maxAssociation >= 0.9 ? 10 : maxAssociation >= 0.8 ? 5 : 0;
@@ -577,7 +615,7 @@
       verdictSummary = "The guard found overlap or highly similar observations, but the evidence is not enough to call every repetition contamination. Check the entity and timestamp policy.";
     }
 
-    const mostlyOrdered = entity.available && entity.sharedCount > 0 && orderedRatio >= 0.75 && time.strictlyOrdered;
+    const mostlyOrdered = entity.available && entity.sharedCount > 0 && orderedRatio >= 0.75 && unknownEntityRatio === 0 && time.strictlyOrdered;
     if (mostlyOrdered && exactRatio < 0.02 && nearRatio < 0.1 && score >= 75) {
       level = score >= 85 ? "safe" : "warn";
       riskLabel = "Legitimate repetition likely";
@@ -597,7 +635,7 @@
       feature: { rows: featureRows, unique: featureUnique, ratio: featureRatio },
       near: { rows: highSimilarityRows.size, ratio: nearRatio, pairs },
       entity: { ...entity, ratio: entityRatio, rowRatio: entityRowRatio },
-      time: { ...time, orderedRatio, interleavedRatio, reverseRatio },
+      time: { ...time, orderedRatio, interleavedRatio, reverseRatio, unknownEntityRatio },
       targetProxy,
       maxAssociation,
       penalties: { exactPenalty, featurePenalty, nearPenalty, entityPenalty, timePenalty, targetPenalty }
@@ -657,7 +695,8 @@
   }
 
   function metricCard(label, value, detail, level = "safe") {
-    return `<div class="metric-card ${level}"><small>${label}</small><strong>${value}</strong><span>${detail}</span></div>`;
+    const safeLevel = ["safe", "warn", "danger"].includes(level) ? level : "safe";
+    return `<div class="metric-card ${safeLevel}"><small>${escapeHtml(label)}</small><strong>${escapeHtml(value)}</strong><span>${escapeHtml(detail)}</span></div>`;
   }
 
   function levelForRatio(ratio, warn = 0.02, danger = 0.1) {
@@ -673,7 +712,7 @@
     $("#heroScore").textContent = analysis.score;
     $("#miniExact").textContent = analysis.exact.rows;
     $("#miniEntities").textContent = analysis.entity.sharedCount;
-    $("#miniTimeline").textContent = (analysis.time.interleavedEntities || 0) + (analysis.time.reverseEntities || 0);
+    $("#miniTimeline").textContent = (analysis.time.interleavedEntities || 0) + (analysis.time.reverseEntities || 0) + (analysis.time.unknownEntities || 0);
     const gauge = $("#gauge");
     gauge.style.setProperty("--score", analysis.score);
     gauge.style.setProperty("--gauge-color", analysis.level === "danger" ? "var(--danger)" : analysis.level === "warn" ? "var(--amber)" : "var(--safe)");
@@ -690,8 +729,8 @@
     if (!chips.length) chips.push(["safe", "no major leakage signal"]);
     $("#verdictChips").innerHTML = chips.map(([level, text]) => `<span class="chip ${level}">${escapeHtml(text)}</span>`).join("");
 
-    const timeLevel = !analysis.time.available ? "warn" : analysis.time.strictlyOrdered ? "safe" : "warn";
-    const entityLevel = !analysis.entity.available ? "warn" : analysis.time.interleavedEntities ? "danger" : analysis.entity.rowRatio > 0.5 ? "warn" : "safe";
+    const timeLevel = !analysis.time.available ? "warn" : analysis.time.strictlyOrdered && !analysis.time.unknownEntities ? "safe" : "warn";
+    const entityLevel = !analysis.entity.available ? "warn" : analysis.time.interleavedEntities ? "danger" : analysis.entity.rowRatio > 0.5 || analysis.time.unknownEntities ? "warn" : "safe";
     $("#metricGrid").innerHTML = [
       metricCard("Exact overlap", analysis.exact.rows, `${formatPercent(analysis.exact.ratio, 1)} of test rows`, levelForRatio(analysis.exact.ratio, 0.01, 0.05)),
       metricCard("Near duplicates", analysis.near.rows, `${formatPercent(analysis.near.ratio, 1)} of sampled test rows`, levelForRatio(analysis.near.ratio, 0.05, 0.18)),
@@ -760,7 +799,7 @@
     else if (analysis.time.reverseOrdered) pieces.push(`<div><b>Ordering:</b> the test window ends before train begins, which reverses the expected direction.</div>`);
     else pieces.push(`<div><b>Ordering:</b> the train and test windows overlap, so time alone does not prove independence.</div>`);
     if (analysis.time.sharedEntities?.length) {
-      pieces.push(`<div><b>Repeated entities:</b> ${analysis.time.orderedEntities} ordered, ${analysis.time.interleavedEntities} interleaved, ${analysis.time.reverseEntities} reversed.</div>`);
+      pieces.push(`<div><b>Repeated entities:</b> ${analysis.time.orderedEntities} ordered, ${analysis.time.interleavedEntities} interleaved, ${analysis.time.reverseEntities} reversed, ${analysis.time.unknownEntities || 0} unverified.</div>`);
     }
     copy.innerHTML = pieces.join("");
   }
@@ -785,8 +824,8 @@
 
     if (analysis.entity.available) {
       if (analysis.time.available && analysis.time.sharedEntities?.length) {
-        const tone = analysis.time.interleavedEntities ? "warn" : "safe";
-        items.push(evidenceItem(tone, "Entity repetition is interpreted by time", `${analysis.entity.sharedCount} entities appear on both sides: ${analysis.time.orderedEntities} ordered, ${analysis.time.interleavedEntities} interleaved, ${analysis.time.reverseEntities} reversed. Ordered repetition can be legitimate; interleaving is risky.`));
+        const tone = analysis.time.interleavedEntities || analysis.time.unknownEntities ? "warn" : "safe";
+        items.push(evidenceItem(tone, "Entity repetition is interpreted by time", `${analysis.entity.sharedCount} entities appear on both sides: ${analysis.time.orderedEntities} ordered, ${analysis.time.interleavedEntities} interleaved, ${analysis.time.reverseEntities} reversed, ${analysis.time.unknownEntities || 0} unverified. Ordered repetition can be legitimate; interleaving or missing timestamps are risky.`));
       } else if (analysis.entity.sharedCount) {
         items.push(evidenceItem("warn", "Entities overlap without timeline evidence", `${analysis.entity.sharedCount} of ${analysis.entity.testUnique} test entities also appear in train. Add a timestamp or use a group-aware split before deciding whether this is legitimate.`));
       } else {
@@ -797,7 +836,8 @@
     }
 
     if (analysis.time.available) {
-      if (analysis.time.strictlyOrdered) items.push(evidenceItem("safe", "Time ordering is strict", "The full train window ends before the test window starts."));
+      if (analysis.time.strictlyOrdered && !analysis.time.unknownEntities) items.push(evidenceItem("safe", "Time ordering is strict", "The full train window ends before the test window starts."));
+      else if (analysis.time.unknownEntities) items.push(evidenceItem("warn", "Some repeated entities cannot be time-checked", `${analysis.time.unknownEntities} shared entities have missing or unreadable timestamps. They are not counted as legitimate repetition.`));
       else items.push(evidenceItem("warn", "Timeline is not a clean forward split", "Train and test timestamps overlap or run in the wrong direction. A random row split over time-dependent events can leak future or repeated context."));
     }
 
@@ -904,7 +944,9 @@
   window.DataLeakageGuard = {
     analyze,
     parseCsv,
+    parseTime,
     scenarioData,
+    targetAssociations,
     getState: () => state
   };
 
