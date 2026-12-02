@@ -531,6 +531,12 @@
         }
       }
     }
+    let exactFeatureRows = 0;
+    for (const row of testData.rows) {
+      const exact = exactColumns.length ? rowKey(testData, row, exactColumns, exactText) : "";
+      const feature = comparableFeatureKey(testData, row);
+      if (exact && feature && trainExact.has(exact)) exactFeatureRows += 1;
+    }
     let featureRows = 0;
     let featureUnique = 0;
     if (featureColumns.length) {
@@ -593,7 +599,8 @@
     const unknownEntityRatio = time.sharedEntities?.length ? time.unknownEntities / time.sharedEntities.length : 0;
 
     const exactPenalty = Math.min(38, exactRatio * 180);
-    const extraFeatureRatio = Math.max(0, featureRatio - exactRatio);
+    const exactFeatureRatio = exactFeatureRows / testData.rows.length;
+    const extraFeatureRatio = Math.max(0, featureRatio - exactFeatureRatio);
     const featurePenalty = Math.min(18, extraFeatureRatio * 100);
     const nearPenalty = Math.min(20, nearRatio * 80);
     let entityPenalty = 0;
