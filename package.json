@@ -1,0 +1,13 @@
+{
+  "name": "data-leakage-guard",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "demo": "node benchmark/server.mjs",
+    "benchmark:record": "node benchmark/record.mjs",
+    "test": "node --test tests/benchmark.test.mjs"
+  },
+  "dependencies": {
+    "@huggingface/transformers": "3.8.1"
+  }
+}
