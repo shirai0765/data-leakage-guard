@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f4ed">
+  <title>Data Leakage Guard｜モデル評価</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="screen.mjs"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="wrap">
+      <a href="./" class="brand">Data Leakage Guard</a>
+      <span>モデル評価</span>
+    </div>
+  </header>
+  <main class="wrap">
+    <section class="intro" aria-labelledby="title">
+      <h1 id="title">初めての質問でも、<br class="wide">その点数は出せるか。</h1>
+      <p>学習例に近い問題と、条件を変えた問題で正答率を比べます。違いが出たら、似ていた学習例とモデルの回答を確かめられます。</p>
+    </section>
+
+    <div class="modes" role="group" aria-label="評価に使うデータ">
+      <button id="use-sample" type="button" aria-pressed="true">サンプルで試す</button>
+      <button id="use-own" type="button" aria-pressed="false" hidden>自分の評価を調べる</button>
+    </div>
+
+    <form class="panel input-panel" id="input-form" hidden>
+      <h2>データを読み込む</h2>
+      <p>学習例と、同じモデルで採点した既存問題・初見問題を用意します。分析はこのPCで行います。</p>
+      <div class="input-grid">
+        <label>学習例のJSON<input id="corpus-file" type="file" accept=".json,application/json" required></label>
+        <label>評価結果のJSON<input id="eval-file" type="file" accept=".json,application/json" required></label>
+      </div>
+      <div class="buttons">
+        <button id="analyze" class="main-button" type="submit">評価を比較する</button>
+        <button id="corpus-template" class="plain-button" type="button">学習例の見本を保存</button>
+        <button id="eval-template" class="plain-button" type="button">評価結果の見本を保存</button>
+      </div>
+      <p id="input-status" role="status"></p>
+    </form>
+
+    <section class="panel summary" id="summary" aria-labelledby="summary-title">
+      <div class="panel-head">
+        <div>
+          <h2 id="summary-title">正答率の比較</h2>
+          <p id="source" role="status">実測結果を読み込んでいます…</p>
+        </div>
+        <button id="inspect" class="main-button" type="button" disabled>問題ごとの結果を見る</button>
+      </div>
+      <div class="scores">
+        <article>
+          <h3>既存の評価問題</h3>
+          <p class="percent" id="usual-pct">—</p>
+          <div class="meter" aria-hidden="true"><span id="usual-meter"></span></div>
+          <p class="caption" id="usual-count"></p>
+        </article>
+        <article>
+          <h3>条件を変えた初見問題</h3>
+          <p class="percent" id="fresh-pct">—</p>
+          <div class="meter new" aria-hidden="true"><span id="fresh-meter"></span></div>
+          <p class="caption" id="fresh-count"></p>
+        </article>
+      </div>
+      <p id="delta" class="takeaway"></p>
+    </section>
+
+    <section class="panel" id="cases" aria-labelledby="cases-title" hidden>
+      <div class="panel-head">
+        <div>
+          <h2 id="cases-title" tabindex="-1">問題ごとの判断を調べる</h2>
+          <p id="skill"></p>
+        </div>
+        <label class="selection">問題ペア <select id="case-list"></select></label>
+      </div>
+      <div class="pair">
+        <article>
+          <h3>既存の評価問題</h3>
+          <p id="usual-question" class="question"></p>
+          <p id="usual-policy" class="policy"></p>
+          <p id="usual-answer" class="answer"></p>
+        </article>
+        <article>
+          <h3>最も似ていた学習例</h3>
+          <p id="reference-text" class="question"></p>
+          <p id="reference-meta" class="policy"></p>
+        </article>
+      </div>
+      <div class="panel-footer">
+        <button class="main-button" id="reveal" type="button" aria-controls="fresh" aria-expanded="false">条件を変えた問題を見る</button>
+      </div>
+    </section>
+
+    <section class="panel" id="fresh" aria-labelledby="fresh-title" hidden>
+      <div class="panel-head">
+        <div>
+          <h2 id="fresh-title" tabindex="-1">新しい条件で再評価</h2>
+          <p id="fresh-caption">返品期限と付属品を確認する能力を、別の条件で測ります。</p>
+        </div>
+      </div>
+      <div class="fresh-body">
+        <p id="fresh-question" class="question"></p>
+        <p id="fresh-policy" class="policy"></p>
+        <p id="fresh-answer" class="answer"></p>
+        <details id="fresh-reference">
+          <summary>この問題に最も似ていた学習例</summary>
+          <p id="fresh-reference-text"></p>
+          <p id="fresh-reference-meta" class="policy"></p>
+        </details>
+        <div class="buttons">
+          <button id="generate" class="main-button" type="button" hidden>新問を作って採点する</button>
+          <button id="export" class="plain-button" type="button">評価用JSONを保存</button>
+        </div>
+        <p role="status" id="inference-status"></p>
+      </div>
+    </section>
+
+    <details id="how" class="method">
+      <summary>測定方法と結果の読み方</summary>
+      <p>学習例との近さは多言語埋め込みモデルで測ります。似た例や点差は調べるべき箇所を示します。サンプルの参照例は架空データで、Qwenの学習内容は分かりません。</p>
+      <p>サンプルの正解は返品規約から計算します。自分の評価を読み込んだ場合は、指定した正解とモデル回答から正答率を計算します。</p>
+    </details>
+  </main>
+</body>
+</html>
